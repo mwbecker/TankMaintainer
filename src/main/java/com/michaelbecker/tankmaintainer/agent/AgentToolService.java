@@ -29,11 +29,15 @@ public class AgentToolService {
                    wc.notes,
                    wc.volume_gallons,
                    wc.tank_id,
+                   t.name AS tank_name,
+                   t.archived AS tank_archived,
                    ts_rank(wc.fts, q.tsq) AS rank,
                    ts_headline('english', COALESCE(wc.notes, ''), q.tsq) AS headline
             FROM water_change wc
+            JOIN tank t ON t.id = wc.tank_id
             CROSS JOIN q
             WHERE wc.fts @@ q.tsq
+              AND (:includeArchived OR t.archived = FALSE)
               AND (CAST(:dateFrom AS date) IS NULL OR wc.date >= CAST(:dateFrom AS date))
               AND (CAST(:dateTo AS date) IS NULL OR wc.date < CAST(:dateTo AS date) + INTERVAL '1 day')
             ORDER BY rank DESC
@@ -41,41 +45,50 @@ public class AgentToolService {
             """;
 
     private static final String STATS_BY_MONTH_SQL = """
-            SELECT to_char(date, 'YYYY-MM') AS month,
+            SELECT to_char(wc.date, 'YYYY-MM') AS month,
                    COUNT(*) AS change_count,
-                   COALESCE(SUM(volume_gallons), 0) AS total_volume_gallons,
-                   COALESCE(AVG(volume_gallons), 0) AS avg_volume_gallons
-            FROM water_change
-            WHERE (CAST(:dateFrom AS date) IS NULL OR date >= CAST(:dateFrom AS date))
-              AND (CAST(:dateTo AS date) IS NULL OR date < CAST(:dateTo AS date) + INTERVAL '1 day')
+                   COALESCE(SUM(wc.volume_gallons), 0) AS total_volume_gallons,
+                   COALESCE(AVG(wc.volume_gallons), 0) AS avg_volume_gallons
+            FROM water_change wc
+            JOIN tank t ON t.id = wc.tank_id
+            WHERE (:includeArchived OR t.archived = FALSE)
+              AND (CAST(:dateFrom AS date) IS NULL OR wc.date >= CAST(:dateFrom AS date))
+              AND (CAST(:dateTo AS date) IS NULL OR wc.date < CAST(:dateTo AS date) + INTERVAL '1 day')
             GROUP BY 1
             ORDER BY 1
             """;
 
     private static final String STATS_VOLUME_SUMMARY_SQL = """
             SELECT COUNT(*) AS change_count,
-                   COALESCE(SUM(volume_gallons), 0) AS total_volume_gallons,
-                   COALESCE(AVG(volume_gallons), 0) AS avg_volume_gallons,
-                   MIN(volume_gallons) AS min_volume_gallons,
-                   MAX(volume_gallons) AS max_volume_gallons
-            FROM water_change
-            WHERE (CAST(:dateFrom AS date) IS NULL OR date >= CAST(:dateFrom AS date))
-              AND (CAST(:dateTo AS date) IS NULL OR date < CAST(:dateTo AS date) + INTERVAL '1 day')
+                   COALESCE(SUM(wc.volume_gallons), 0) AS total_volume_gallons,
+                   COALESCE(AVG(wc.volume_gallons), 0) AS avg_volume_gallons,
+                   MIN(wc.volume_gallons) AS min_volume_gallons,
+                   MAX(wc.volume_gallons) AS max_volume_gallons
+            FROM water_change wc
+            JOIN tank t ON t.id = wc.tank_id
+            WHERE (:includeArchived OR t.archived = FALSE)
+              AND (CAST(:dateFrom AS date) IS NULL OR wc.date >= CAST(:dateFrom AS date))
+              AND (CAST(:dateTo AS date) IS NULL OR wc.date < CAST(:dateTo AS date) + INTERVAL '1 day')
             """;
 
     private static final String STATS_NOTES_COVERAGE_SQL = """
             SELECT COUNT(*) AS total_records,
-                   COUNT(*) FILTER (WHERE notes IS NOT NULL AND BTRIM(notes) <> '') AS with_notes,
-                   COUNT(*) FILTER (WHERE notes IS NULL OR BTRIM(notes) = '') AS without_notes
-            FROM water_change
-            WHERE (CAST(:dateFrom AS date) IS NULL OR date >= CAST(:dateFrom AS date))
-              AND (CAST(:dateTo AS date) IS NULL OR date < CAST(:dateTo AS date) + INTERVAL '1 day')
+                   COUNT(*) FILTER (WHERE wc.notes IS NOT NULL AND BTRIM(wc.notes) <> '') AS with_notes,
+                   COUNT(*) FILTER (WHERE wc.notes IS NULL OR BTRIM(wc.notes) = '') AS without_notes
+            FROM water_change wc
+            JOIN tank t ON t.id = wc.tank_id
+            WHERE (:includeArchived OR t.archived = FALSE)
+              AND (CAST(:dateFrom AS date) IS NULL OR wc.date >= CAST(:dateFrom AS date))
+              AND (CAST(:dateTo AS date) IS NULL OR wc.date < CAST(:dateTo AS date) + INTERVAL '1 day')
             """;
 
     private static final String GET_RECORD_SQL = """
-            SELECT id, date, notes, volume_gallons, tank_id
-            FROM water_change
-            WHERE id = :id
+            SELECT wc.id, wc.date, wc.notes, wc.volume_gallons, wc.tank_id,
+                   t.name AS tank_name, t.archived AS tank_archived
+            FROM water_change wc
+            JOIN tank t ON t.id = wc.tank_id
+            WHERE wc.id = :id
+              AND (:includeArchived OR t.archived = FALSE)
             """;
 
     private final NamedParameterJdbcTemplate agentJdbcTemplate;
@@ -116,6 +129,7 @@ public class AgentToolService {
 
         MapSqlParameterSource params = dateParams(input)
                 .addValue("query", query)
+                .addValue("includeArchived", optionalBoolean(input, "include_archived"))
                 .addValue("limit", clampLimit(optionalInt(input, "limit")));
 
         return agentJdbcTemplate.query(SEARCH_SQL, params, (rs, rowNum) -> {
@@ -125,6 +139,8 @@ public class AgentToolService {
             row.put("notes", rs.getString("notes"));
             row.put("volume_gallons", rs.getBigDecimal("volume_gallons"));
             row.put("tank_id", rs.getObject("tank_id", UUID.class));
+            row.put("tank_name", rs.getString("tank_name"));
+            row.put("tank_archived", rs.getBoolean("tank_archived"));
             row.put("rank", rs.getDouble("rank"));
             row.put("headline", rs.getString("headline"));
             return row;
@@ -133,7 +149,8 @@ public class AgentToolService {
 
     Map<String, Object> getStats(JsonNode input) {
         String metric = requiredText(input, "metric");
-        MapSqlParameterSource params = dateParams(input);
+        MapSqlParameterSource params = dateParams(input)
+                .addValue("includeArchived", optionalBoolean(input, "include_archived"));
 
         return switch (metric) {
             case "by_month" -> Map.of(
@@ -170,7 +187,8 @@ public class AgentToolService {
 
         List<Map<String, Object>> rows = agentJdbcTemplate.query(
                 GET_RECORD_SQL,
-                new MapSqlParameterSource("id", id),
+                new MapSqlParameterSource("id", id)
+                        .addValue("includeArchived", optionalBoolean(input, "include_archived")),
                 (rs, rowNum) -> {
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("id", rs.getObject("id", UUID.class));
@@ -178,6 +196,8 @@ public class AgentToolService {
                     row.put("notes", rs.getString("notes"));
                     row.put("volume_gallons", rs.getBigDecimal("volume_gallons"));
                     row.put("tank_id", rs.getObject("tank_id", UUID.class));
+                    row.put("tank_name", rs.getString("tank_name"));
+                    row.put("tank_archived", rs.getBoolean("tank_archived"));
                     return row;
                 }
         );
@@ -246,6 +266,17 @@ public class AgentToolService {
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException(field + " must be an integer");
         }
+    }
+
+    private static boolean optionalBoolean(JsonNode input, String field) {
+        JsonNode node = input.get(field);
+        if (node == null || node.isNull()) {
+            return false;
+        }
+        if (!node.isBoolean()) {
+            throw new IllegalArgumentException(field + " must be a boolean");
+        }
+        return node.booleanValue();
     }
 
     private static LocalDate optionalDate(JsonNode input, String field) {

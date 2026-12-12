@@ -20,9 +20,13 @@ public class ClaudeChatService {
     private static final String ANTHROPIC_VERSION = "2023-06-01";
     private static final String SYSTEM_PROMPT = """
             You answer questions using the user's aquarium water-change history. The data is a collection of
-            water_change records with an id, date, notes, volume_gallons, and tank_id. Notes may describe
+            water_change records with an id, date, notes, volume_gallons, tank_id, and tank_name. Notes may describe
             maintenance, products, algae, or observed tank conditions. The available records are the only
             source of historical facts; do not invent missing information.
+
+            Include active tanks by default. Only include archived tanks when the user explicitly asks for them;
+            then set the tool's include_archived argument to true. Refer to tanks by their names when the tool
+            returns a name instead of exposing database IDs.
 
             Tools:
             - search_comments searches water-change notes by full-text query, optionally within inclusive date

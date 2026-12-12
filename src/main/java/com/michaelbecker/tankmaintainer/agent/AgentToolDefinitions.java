@@ -41,6 +41,10 @@ public class AgentToolDefinitions {
                 "minimum", 1,
                 "maximum", MAX_SEARCH_LIMIT
         ));
+        properties.put("include_archived", Map.of(
+                "type", "boolean",
+                "description", "Set true only when the user explicitly asks to include archived tanks. Defaults to false."
+        ));
 
         Map<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");
@@ -50,9 +54,10 @@ public class AgentToolDefinitions {
 
         return new AgentToolDefinition(
                 SEARCH_COMMENTS,
-                "Search water-change notes with Postgres full-text search and return the top matches "
-                        + "(id, date, notes, volume, tank_id, rank, headline). Use this to find comments "
-                        + "about Prime, algae, parameter swings, etc.",
+                "Search water-change notes for active tanks by default with Postgres full-text search and return "
+                        + "the top matches (id, date, notes, volume, tank_id, tank_name, rank, headline). "
+                        + "Set include_archived=true only when the user asks for archived tanks. Use this to find "
+                        + "comments about Prime, algae, parameter swings, etc.",
                 schema
         );
     }
@@ -74,6 +79,10 @@ public class AgentToolDefinitions {
                 "type", "string",
                 "description", "Inclusive end date (YYYY-MM-DD). Optional."
         ));
+        properties.put("include_archived", Map.of(
+                "type", "boolean",
+                "description", "Set true only when the user explicitly asks to include archived tanks. Defaults to false."
+        ));
 
         Map<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");
@@ -83,8 +92,9 @@ public class AgentToolDefinitions {
 
         return new AgentToolDefinition(
                 GET_STATS,
-                "Run a canned read-only aggregate on water_change (counts by month, volume summary, "
-                        + "or notes coverage). Does not accept arbitrary SQL.",
+                "Run a canned read-only aggregate on active tanks by default (counts by month, volume summary, "
+                        + "or notes coverage). Set include_archived=true only when the user asks for archived tanks. "
+                        + "Does not accept arbitrary SQL.",
                 schema
         );
     }
@@ -95,6 +105,10 @@ public class AgentToolDefinitions {
                 "type", "string",
                 "description", "UUID of the water_change row to fetch."
         ));
+        properties.put("include_archived", Map.of(
+                "type", "boolean",
+                "description", "Set true only when the user explicitly asks to fetch a record from an archived tank. Defaults to false."
+        ));
 
         Map<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");
@@ -104,7 +118,9 @@ public class AgentToolDefinitions {
 
         return new AgentToolDefinition(
                 GET_RECORD,
-                "Fetch a full structured water_change row by id (id, date, notes, volume_gallons, tank_id).",
+                "Fetch a full structured water_change row from an active tank by id (id, date, notes, "
+                        + "volume_gallons, tank_id, tank_name). Set include_archived=true only when the user "
+                        + "explicitly asks for archived tanks.",
                 schema
         );
     }
