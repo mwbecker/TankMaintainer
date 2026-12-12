@@ -4,6 +4,26 @@
       "name": "automation.token",
       "type": "java.lang.String",
       "description": "Shared secret for authenticating automation endpoints (e.g. overdue maintenance alerts). Set via AUTOMATION_TOKEN environment variable."
+    },
+    {
+      "name": "agent.datasource.url",
+      "type": "java.lang.String",
+      "description": "JDBC URL for the agent database. Set via JDBC_DATABASE_URL environment variable."
+    },
+    {
+      "name": "agent.datasource.username",
+      "type": "java.lang.String",
+      "description": "Username for the agent database. Set via AGENT_JDBC_DATABASE_USERNAME environment variable."
+    },
+    {
+      "name": "agent.datasource.password",
+      "type": "java.lang.String",
+      "description": "Password for the agent database. Set via AGENT_JDBC_DATABASE_PASSWORD environment variable."
+    },
+    {
+      "name": "claude.api-key",
+      "type": "java.lang.String",
+      "description": "API key for Claude. Set via CLAUDE_API_KEY environment variable."
     }
   ]
 }
