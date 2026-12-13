@@ -29,6 +29,11 @@
       "name": "claude.model",
       "type": "java.lang.String",
       "description": "Claude model ID. Set via CLAUDE_MODEL environment variable; defaults to claude-haiku-5-5."
+    },
+    {
+      "name": "claude.time-zone",
+      "type": "java.lang.String",
+      "description": "Time zone used for the current date and time passed to Claude. Set via CLAUDE_TIME_ZONE; defaults to America/New_York."
     }
   ]
 }

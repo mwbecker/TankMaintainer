@@ -2,6 +2,8 @@ package com.michaelbecker.tankmaintainer.agent;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
@@ -12,6 +14,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 
 @Service
 public class ClaudeChatService {
@@ -19,10 +24,13 @@ public class ClaudeChatService {
     private static final int MAX_ITERATIONS = 8;
     private static final String ANTHROPIC_VERSION = "2023-06-01";
     private static final String SYSTEM_PROMPT = """
-            You answer questions using the user's aquarium water-change history. The data is a collection of
+            You answer questions using the user's aquarium water-change history and list of tanks. The data is a collection of
             water_change records with an id, date, notes, volume_gallons, tank_id, and tank_name. Notes may describe
             maintenance, products, algae, or observed tank conditions. The available records are the only
-            source of historical facts; do not invent missing information.
+            source of historical facts; do not invent missing information - but also, be direct and concise and answer questions about
+            when the next glass cleaning, HOB filter cleaning, or anything else recorded in the notes should occur based on past data.
+            Extrapolation from the data is allowed and does not require a note or disclaimer to the user as long as it's based on real, 
+            not invented data.
 
             Include active tanks by default. Only include archived tanks when the user explicitly asks for them;
             then set the tool's include_archived argument to true. Refer to tanks by their names when the tool
@@ -46,13 +54,15 @@ public class ClaudeChatService {
     private final AgentToolDefinitions toolDefinitions;
     private final String apiKey;
     private final String model;
+    private final ZoneId timeZone;
 
     public ClaudeChatService(
             ObjectMapper objectMapper,
             AgentToolService toolService,
             AgentToolDefinitions toolDefinitions,
             @Value("${claude.api-key:}") String apiKey,
-            @Value("${claude.model:claude-haiku-5-5}") String model
+            @Value("${claude.model:claude-haiku-5-5}") String model,
+            @Value("${claude.time-zone:America/New_York}") String timeZone
     ) {
         this.restClient = RestClient.builder().baseUrl("https://api.anthropic.com/v1").build();
         this.objectMapper = objectMapper;
@@ -60,6 +70,7 @@ public class ClaudeChatService {
         this.toolDefinitions = toolDefinitions;
         this.apiKey = apiKey;
         this.model = model;
+        this.timeZone = ZoneId.of(timeZone);
     }
 
     public ChatResult chat(JsonNode requestMessages) {
@@ -67,6 +78,7 @@ public class ClaudeChatService {
             throw new ChatConfigurationException("Claude API key is not configured.");
         }
         List<JsonNode> messages = validateAndCopyMessages(requestMessages);
+        addCurrentTimeContextToLatestUserMessage(messages);
 
         for (int iteration = 0; iteration < MAX_ITERATIONS; iteration++) {
             JsonNode response = callClaude(messages);
@@ -128,12 +140,44 @@ public class ClaudeChatService {
             }
             return response;
         } catch (RestClientResponseException e) {
-            throw new ClaudeApiException("Claude API request failed with status " + e.getStatusCode().value() + ".");
+            throw new ClaudeApiException(
+                    "Claude API request failed with status " + e.getStatusCode().value() + ": "
+                            + anthropicErrorMessage(e)
+            );
         } catch (RuntimeException e) {
             if (e instanceof ClaudeApiException) {
                 throw e;
             }
             throw new ClaudeApiException("Could not reach the Claude API.");
+        }
+    }
+
+    private String anthropicErrorMessage(RestClientResponseException exception) {
+        try {
+            JsonNode message = objectMapper.readTree(exception.getResponseBodyAsString())
+                    .path("error")
+                    .path("message");
+            if (message.isTextual() && !message.asText().isBlank()) {
+                return message.asText();
+            }
+        } catch (Exception ignored) {
+            // Use a generic message when the response isn't Anthropic's JSON error format.
+        }
+        return "Anthropic rejected the request.";
+    }
+
+    private void addCurrentTimeContextToLatestUserMessage(List<JsonNode> messages) {
+        String now = ZonedDateTime.now(timeZone).format(DateTimeFormatter.ISO_ZONED_DATE_TIME);
+        String context = "Current local date and time for time-sensitive questions: " + now + ".";
+        ObjectNode latestMessage = (ObjectNode) messages.get(messages.size() - 1);
+        JsonNode content = latestMessage.get("content");
+        if (content.isTextual()) {
+            latestMessage.put("content", context + "\n\n" + content.asText());
+        } else if (content instanceof ArrayNode contentBlocks) {
+            ObjectNode contextBlock = objectMapper.createObjectNode();
+            contextBlock.put("type", "text");
+            contextBlock.put("text", context);
+            contentBlocks.insert(0, contextBlock);
         }
     }
 
