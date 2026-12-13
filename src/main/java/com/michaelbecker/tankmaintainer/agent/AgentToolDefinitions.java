@@ -10,14 +10,17 @@ import java.util.Map;
 public class AgentToolDefinitions {
 
     public static final String SEARCH_COMMENTS = "search_comments";
+    public static final String GET_RECENT_WATER_CHANGES = "get_recent_water_changes";
     public static final String GET_STATS = "get_stats";
     public static final String GET_RECORD = "get_record";
 
     public static final int DEFAULT_SEARCH_LIMIT = 15;
     public static final int MAX_SEARCH_LIMIT = 15;
+    public static final int DEFAULT_HISTORY_LIMIT = 15;
+    public static final int MAX_HISTORY_LIMIT = 100;
 
     public List<AgentToolDefinition> all() {
-        return List.of(searchComments(), getStats(), getRecord());
+        return List.of(searchComments(), getRecentWaterChanges(), getStats(), getRecord());
     }
 
     private AgentToolDefinition searchComments() {
@@ -54,10 +57,57 @@ public class AgentToolDefinitions {
 
         return new AgentToolDefinition(
                 SEARCH_COMMENTS,
-                "Search water-change notes for active tanks by default with Postgres full-text search and return "
+                "Search only water-change rows with matching notes for active tanks by default using Postgres "
+                        + "full-text search. This search does not return rows with blank notes; use "
+                        + "get_recent_water_changes for complete history. Return "
                         + "the top matches (id, date, notes, volume, tank_id, tank_name, rank, headline). "
                         + "Set include_archived=true only when the user asks for archived tanks. Use this to find "
                         + "comments about Prime, algae, parameter swings, etc.",
+                schema
+        );
+    }
+
+    private AgentToolDefinition getRecentWaterChanges() {
+        Map<String, Object> properties = new LinkedHashMap<>();
+        properties.put("tank_id", Map.of(
+                "type", "string",
+                "description", "Optional UUID of the tank to limit results to."
+        ));
+        properties.put("tank_name", Map.of(
+                "type", "string",
+                "description", "Optional exact tank name to limit results to, case-insensitive."
+        ));
+        properties.put("date_from", Map.of(
+                "type", "string",
+                "description", "Inclusive start date (YYYY-MM-DD). Optional."
+        ));
+        properties.put("date_to", Map.of(
+                "type", "string",
+                "description", "Inclusive end date (YYYY-MM-DD). Optional."
+        ));
+        properties.put("limit", Map.of(
+                "type", "integer",
+                "description", "Maximum records to return, newest first. Defaults to 15 and is capped at 100.",
+                "minimum", 1,
+                "maximum", MAX_HISTORY_LIMIT
+        ));
+        properties.put("include_archived", Map.of(
+                "type", "boolean",
+                "description", "Set true only when the user explicitly asks to include archived tanks. Defaults to false."
+        ));
+
+        Map<String, Object> schema = new LinkedHashMap<>();
+        schema.put("type", "object");
+        schema.put("properties", properties);
+        schema.put("required", List.of());
+        schema.put("additionalProperties", false);
+
+        return new AgentToolDefinition(
+                GET_RECENT_WATER_CHANGES,
+                "Fetch complete water-change history, including rows with missing or blank notes, newest first. "
+                        + "Defaults to active tanks. Use for questions about recent changes, maintenance history, "
+                        + "or the last N records; optionally filter by tank name/UUID and dates. Set "
+                        + "include_archived=true only when the user explicitly asks for archived tanks.",
                 schema
         );
     }

@@ -62,6 +62,20 @@ public class AgentToolService {
             ORDER BY 1
             """;
 
+    private static final String RECENT_WATER_CHANGES_SQL = """
+            SELECT wc.id, wc.date, wc.notes, wc.volume_gallons, wc.tank_id,
+                   t.name AS tank_name, t.archived AS tank_archived
+            FROM water_change wc
+            JOIN tank t ON t.id = wc.tank_id
+            WHERE (:includeArchived OR t.archived = FALSE)
+              AND (CAST(:tankId AS uuid) IS NULL OR wc.tank_id = CAST(:tankId AS uuid))
+              AND (CAST(:tankName AS text) IS NULL OR LOWER(t.name) = LOWER(CAST(:tankName AS text)))
+              AND (CAST(:dateFrom AS date) IS NULL OR wc.date >= CAST(:dateFrom AS date))
+              AND (CAST(:dateTo AS date) IS NULL OR wc.date < CAST(:dateTo AS date) + INTERVAL '1 day')
+            ORDER BY wc.date DESC
+            LIMIT :limit
+            """;
+
     private static final String STATS_VOLUME_SUMMARY_SQL = """
             SELECT COUNT(*) AS change_count,
                    COALESCE(SUM(wc.volume_gallons), 0) AS total_volume_gallons,
@@ -114,6 +128,7 @@ public class AgentToolService {
             JsonNode input = parseInput(inputJson);
             Object result = switch (toolName) {
                 case AgentToolDefinitions.SEARCH_COMMENTS -> searchComments(input);
+                case AgentToolDefinitions.GET_RECENT_WATER_CHANGES -> getRecentWaterChanges(input);
                 case AgentToolDefinitions.GET_STATS -> getStats(input);
                 case AgentToolDefinitions.GET_RECORD -> getRecord(input);
                 default -> error("unknown_tool", "Unknown tool: " + toolName);
@@ -150,6 +165,26 @@ public class AgentToolService {
             row.put("tank_archived", rs.getBoolean("tank_archived"));
             row.put("rank", rs.getDouble("rank"));
             row.put("headline", rs.getString("headline"));
+            return row;
+        });
+    }
+
+    List<Map<String, Object>> getRecentWaterChanges(JsonNode input) {
+        MapSqlParameterSource params = dateParams(input)
+                .addValue("tankId", optionalUuid(input, "tank_id"))
+                .addValue("tankName", optionalText(input, "tank_name"))
+                .addValue("includeArchived", optionalBoolean(input, "include_archived"))
+                .addValue("limit", clampHistoryLimit(optionalInt(input, "limit")));
+
+        return agentJdbcTemplate.query(RECENT_WATER_CHANGES_SQL, params, (rs, rowNum) -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", rs.getObject("id", UUID.class));
+            row.put("date", formatTimestamp(rs.getObject("date", OffsetDateTime.class)));
+            row.put("notes", rs.getString("notes"));
+            row.put("volume_gallons", rs.getBigDecimal("volume_gallons"));
+            row.put("tank_id", rs.getObject("tank_id", UUID.class));
+            row.put("tank_name", rs.getString("tank_name"));
+            row.put("tank_archived", rs.getBoolean("tank_archived"));
             return row;
         });
     }
@@ -275,6 +310,29 @@ public class AgentToolService {
         }
     }
 
+    private static String optionalText(JsonNode input, String field) {
+        JsonNode node = input.get(field);
+        if (node == null || node.isNull() || node.asText().isBlank()) {
+            return null;
+        }
+        if (!node.isTextual()) {
+            throw new IllegalArgumentException(field + " must be text");
+        }
+        return node.asText().trim();
+    }
+
+    private static UUID optionalUuid(JsonNode input, String field) {
+        String value = optionalText(input, field);
+        if (value == null) {
+            return null;
+        }
+        try {
+            return UUID.fromString(value);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(field + " must be a UUID");
+        }
+    }
+
     private static boolean optionalBoolean(JsonNode input, String field) {
         JsonNode node = input.get(field);
         if (node == null || node.isNull()) {
@@ -303,6 +361,13 @@ public class AgentToolService {
             return AgentToolDefinitions.DEFAULT_SEARCH_LIMIT;
         }
         return Math.max(1, Math.min(AgentToolDefinitions.MAX_SEARCH_LIMIT, limit));
+    }
+
+    static int clampHistoryLimit(Integer limit) {
+        if (limit == null) {
+            return AgentToolDefinitions.DEFAULT_HISTORY_LIMIT;
+        }
+        return Math.max(1, Math.min(AgentToolDefinitions.MAX_HISTORY_LIMIT, limit));
     }
 
     private String formatTimestamp(OffsetDateTime timestamp) {
