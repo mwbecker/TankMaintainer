@@ -3,6 +3,7 @@ package com.michaelbecker.tankmaintainer.agent;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -11,7 +12,10 @@ import org.springframework.stereotype.Service;
 
 import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
+import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -94,6 +98,9 @@ public class AgentToolService {
     private final NamedParameterJdbcTemplate agentJdbcTemplate;
     private final ObjectMapper objectMapper;
 
+    @Value("${claude.time-zone:America/New_York}")
+    private String timeZone = "America/New_York";
+
     public AgentToolService(
             @Qualifier("agentJdbcTemplate") NamedParameterJdbcTemplate agentJdbcTemplate,
             ObjectMapper objectMapper
@@ -135,7 +142,7 @@ public class AgentToolService {
         return agentJdbcTemplate.query(SEARCH_SQL, params, (rs, rowNum) -> {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", rs.getObject("id", UUID.class));
-            row.put("date", formatTimestamp(rs.getTimestamp("date")));
+            row.put("date", formatTimestamp(rs.getObject("date", OffsetDateTime.class)));
             row.put("notes", rs.getString("notes"));
             row.put("volume_gallons", rs.getBigDecimal("volume_gallons"));
             row.put("tank_id", rs.getObject("tank_id", UUID.class));
@@ -192,7 +199,7 @@ public class AgentToolService {
                 (rs, rowNum) -> {
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("id", rs.getObject("id", UUID.class));
-                    row.put("date", formatTimestamp(rs.getTimestamp("date")));
+                    row.put("date", formatTimestamp(rs.getObject("date", OffsetDateTime.class)));
                     row.put("notes", rs.getString("notes"));
                     row.put("volume_gallons", rs.getBigDecimal("volume_gallons"));
                     row.put("tank_id", rs.getObject("tank_id", UUID.class));
@@ -298,8 +305,14 @@ public class AgentToolService {
         return Math.max(1, Math.min(AgentToolDefinitions.MAX_SEARCH_LIMIT, limit));
     }
 
-    private static String formatTimestamp(Timestamp timestamp) {
-        return timestamp == null ? null : timestamp.toLocalDateTime().toString();
+    private String formatTimestamp(OffsetDateTime timestamp) {
+        return timestamp == null ? null : timestamp.atZoneSameInstant(ZoneId.of(timeZone))
+                .format(DateTimeFormatter.ISO_ZONED_DATE_TIME);
+    }
+
+    private String formatTimestamp(Timestamp timestamp) {
+        return timestamp == null ? null : timestamp.toInstant().atZone(ZoneId.of(timeZone))
+                .format(DateTimeFormatter.ISO_ZONED_DATE_TIME);
     }
 
     private static Map<String, Object> error(String code, String message) {
